@@ -3,3 +3,6 @@
 *-workspace/
 node_modules/
 .playwright-mcp/
+.port-check/
+.skill-diff/
+.trigger-check/

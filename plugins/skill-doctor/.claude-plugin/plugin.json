@@ -1,8 +1,8 @@
 {
   "name": "skill-doctor",
-  "version": "0.1.0",
-  "description": "Tools for skill authors. schem-it analyses a skill, plugin or marketplace and draws each skill, command and agent as an algorithm flowchart, each block linked to its source lines. skill-qa QAs a skill: it works out who uses it, plans and runs main-purpose and edge-case scenarios, judges the text and design of what it produces and writes an evaluation report; with --fix a separate fixer agent fixes what matters and it re-tests.",
+  "version": "0.2.0",
+  "description": "Tools for skill authors. schem-it draws each skill, command and agent of a skill, plugin or marketplace as an algorithm flowchart linked to its source lines. skill-qa QAs a skill against realistic and edge-case scenarios and writes an evaluation report, and with --fix has a separate agent fix what matters. skill-diff reviews a change by what it does to behaviour. port-check checks a skill or plugin works on both Claude Code and Codex. trigger-check estimates whether each skill is picked for the right requests. qa-to-eval turns a QA run into a claude plugin eval regression suite.",
   "author": { "name": "Vadym Shliachkov" },
   "license": "MIT",
-  "keywords": ["skills", "plugins", "architecture", "diagram", "qa", "testing", "review", "evaluation"]
+  "keywords": ["skills", "plugins", "architecture", "diagram", "qa", "testing", "review", "evaluation", "diff", "portability", "codex", "triggering", "evals"]
 }

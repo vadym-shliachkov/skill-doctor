@@ -1,12 +1,12 @@
 {
   "name": "skill-doctor",
-  "description": "Tools for people who build Claude and Codex skills: map how a skill works and QA it before you ship it.",
+  "description": "Tools for people who build Claude and Codex skills: map how a skill works, QA it, review changes, check portability and triggering, and keep QA cases as evals.",
   "owner": { "name": "Vadym Shliachkov" },
   "plugins": [
     {
       "name": "skill-doctor",
       "source": "./plugins/skill-doctor",
-      "description": "/skill-doctor:schem-it draws every skill, command and agent of a skill, plugin or marketplace as a flowchart; /skill-doctor:skill-qa tests a skill against realistic and edge-case scenarios and writes an evaluation report."
+      "description": "schem-it (flowcharts), skill-qa (QA report), skill-diff (behaviour diff), port-check (Claude Code and Codex), trigger-check (skill selection) and qa-to-eval (regression suites)."
     }
   ]
 }
