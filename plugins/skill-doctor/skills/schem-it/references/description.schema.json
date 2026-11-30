@@ -1,0 +1,51 @@
+{
+  "$comment": "The plain-language description of the whole analysed folder (skill, plugin or marketplace) as written by the schem-it describe analyst. parts[].unit is a unit id from the scan.",
+  "type": "object",
+  "required": ["purpose", "howItWorks", "parts"],
+  "additionalProperties": false,
+  "properties": {
+    "purpose": { "type": "string", "minLength": 20, "maxLength": 700 },
+    "howItWorks": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 10,
+      "items": { "type": "string", "minLength": 20, "maxLength": 700 }
+    },
+    "parts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["unit", "what"],
+        "additionalProperties": false,
+        "properties": {
+          "unit": { "type": "string", "minLength": 1 },
+          "what": { "type": "string", "minLength": 20, "maxLength": 600 }
+        }
+      }
+    },
+    "needs": {
+      "type": "array",
+      "maxItems": 8,
+      "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+    },
+    "produces": {
+      "type": "array",
+      "maxItems": 8,
+      "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+    },
+    "terms": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "required": ["term", "meaning"],
+        "additionalProperties": false,
+        "properties": {
+          "term": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "meaning": { "type": "string", "minLength": 1, "maxLength": 300 }
+        }
+      }
+    }
+  }
+}

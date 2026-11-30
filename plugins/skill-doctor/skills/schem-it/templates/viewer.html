@@ -179,6 +179,12 @@ svg.expanded .edge.call path, svg.expanded .frame .box { vector-effect: non-scal
 .card .sev { margin-top: 6px; }
 #to-problems .sev { margin-left: 6px; }
 #index .lead { color: var(--muted); max-width: 70ch; margin: 12px 0 0; }
+.about { max-width: 75ch; line-height: 1.55; }
+.about p { margin: 10px 0; }
+.about .purpose { font-size: 15px; }
+.about ul { padding-left: 20px; margin: 8px 0; }
+.about li { margin: 6px 0; }
+.about .pkind { color: var(--muted); font-size: 12px; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .filters button[aria-pressed=false] { opacity: 0.5; }
 .prows { display: grid; gap: 8px; }
@@ -204,6 +210,7 @@ aside ul.problems .sev { margin-right: 6px; }
     <button id="back" type="button" hidden>Back</button>
     <span id="layers" class="seg" role="group" aria-label="Chart level" hidden><button id="l-overview" type="button" aria-pressed="true">Overview</button><button id="l-detail" type="button" aria-pressed="false">Detailed</button></span>
     <button id="to-map" type="button" hidden>Whole system</button>
+    <button id="to-about" type="button" hidden>How it works</button>
     <button id="to-problems" type="button" hidden>Problems</button>
     <label id="l-expand" hidden><input type="checkbox" id="t-expand"> Expand charts</label>
     <label><input type="checkbox" id="t-files" checked> Files</label>
@@ -274,6 +281,10 @@ aside ul.problems .sev { margin-right: 6px; }
   }
   const PROBLEMS_ID = '@problems';
   if (PROBLEMS.length) views.push({ id: PROBLEMS_ID, kind: 'problems', title: 'Problems', parent: model.rootId, nodes: [], edges: [] });
+  // How it works: the plain-language description of the whole folder, a page of its own.
+  const ABOUT = model.description ?? null;
+  const ABOUT_ID = '@about';
+  if (ABOUT) views.push({ id: ABOUT_ID, kind: 'about', title: 'How it works', parent: model.rootId, nodes: [], edges: [] });
   const viewById = new Map(views.map((v) => [v.id, v]));
   const MAP = views.find((v) => v.kind === 'map');
   // layer: the level charts open at (a chart without an overview shows Detailed); focus: the overview block whose
@@ -655,8 +666,40 @@ aside ul.problems .sev { margin-right: 6px; }
       : 'Arrows enter a block at the top or left and leave at the bottom or right. › opens a chart; "16 rules ▸" opens the table. Red outline: referenced but not found.' }));
   }
 
+  function renderAbout() {
+    indexBox.replaceChildren();
+    const box = h('div', { className: 'about' });
+    const list = (title, items) => {
+      if (!items?.length) return;
+      const ul = h('ul');
+      for (const it of items) ul.append(h('li', {}, ...[].concat(it)));
+      box.append(h('h2', { textContent: title }), ul);
+    };
+    box.append(h('h2', { textContent: `How it works · ${byId.get(model.rootId)?.label ?? ''}` }), h('p', { className: 'purpose', textContent: ABOUT.purpose }));
+    for (const p of ABOUT.howItWorks) box.append(h('p', { textContent: p }));
+    list('Parts', ABOUT.parts.map((p) => {
+      const n = byId.get(p.node);
+      const name = n ? n.label : p.node;
+      return [viewById.has(p.node) ? link(name, () => go(p.node, { call: true })) : h('strong', { textContent: name }),
+        n ? h('span', { className: 'pkind', textContent: ` · ${KIND_NAMES[n.kind] ?? n.kind}` }) : null, h('br'), p.what];
+    }));
+    list('What it needs', ABOUT.needs);
+    list('What you get', ABOUT.produces);
+    list('Terms', ABOUT.terms?.map((t) => [h('strong', { textContent: t.term }), `: ${t.meaning}`]));
+    indexBox.append(box);
+  }
+
   function renderIndex(view) {
     indexBox.replaceChildren();
+    if (ABOUT && view.id === model.rootId) {
+      const card = h('button', { className: 'card', type: 'button' },
+        h('strong', { textContent: 'How it works' }),
+        h('span', { className: 'kind', textContent: 'Description' }),
+        h('p', { textContent: ABOUT.purpose }));
+      card.dataset.search = 'how it works description about';
+      card.addEventListener('click', () => go(ABOUT_ID, { call: true }));
+      indexBox.append(h('h2', { textContent: 'How it works' }), h('div', { className: 'cards' }, card));
+    }
     if (MAP && view.id === MAP.parent) {
       const card = h('button', { className: 'card', type: 'button' },
         h('strong', { textContent: MAP.title }),
@@ -994,9 +1037,10 @@ aside ul.problems .sev { margin-right: 6px; }
     renderBanner(view);
     backBtn.hidden = !state.trail.length && overlay.hidden;
     // The index and the Problems page are pages of cards and rows, not charts.
-    const isIndex = view.kind === 'index' || view.kind === 'problems';
+    const isIndex = view.kind === 'index' || view.kind === 'problems' || view.kind === 'about';
     const isMap = view.kind === 'map';
     document.getElementById('to-problems').hidden = !PROBLEMS.length || view.kind === 'problems';
+    document.getElementById('to-about').hidden = !ABOUT || view.kind === 'about';
     const shown = isIndex || isMap ? view : shownOf(view);
     // On the map the switch decides what Expand charts draws.
     document.getElementById('layers').hidden = !(view.overview || (isMap && HAS_OVERVIEWS));
@@ -1012,7 +1056,7 @@ aside ul.problems .sev { margin-right: 6px; }
     if (!isIndex) renderLegend(view.kind, shown.layer);
     vp.replaceChildren();
     state.layout = null;
-    if (isIndex) { if (view.kind === 'problems') renderProblems(); else renderIndex(view); applySearch(); return; }
+    if (isIndex) { if (view.kind === 'problems') renderProblems(); else if (view.kind === 'about') renderAbout(); else renderIndex(view); applySearch(); return; }
     if (isMap) {
       // Opening every chart takes a few seconds the first time on a big run.
       if (state.expand) {
@@ -1137,6 +1181,7 @@ aside ul.problems .sev { margin-right: 6px; }
     toProblems.setAttribute('aria-label', `Problems: ${sevSummary(PROBLEMS)}`);
   }
   toProblems.addEventListener('click', () => go(PROBLEMS_ID, { call: true }));
+  document.getElementById('to-about').addEventListener('click', () => go(ABOUT_ID, { call: true }));
   document.getElementById('legend-toggle').addEventListener('click', (ev) => {
     const closed = legendBox.classList.toggle('closed');
     ev.currentTarget.textContent = closed ? 'Show' : 'Hide';
@@ -1150,7 +1195,8 @@ aside ul.problems .sev { margin-right: 6px; }
 
   const start = hashId();
   // An index page with a single card (a marketplace of one plugin) is a click with nothing to choose: open the card.
-  let first = viewById.has(start) ? start : model.rootId;
+  // With a description, a reader new to the folder starts with How it works.
+  let first = viewById.has(start) ? start : ABOUT ? ABOUT_ID : model.rootId;
   for (let v = viewById.get(first); !start && v?.kind === 'index'; v = viewById.get(first)) {
     const items = v.groups.flatMap((g) => g.items);
     if (items.length !== 1 || !viewById.has(items[0])) break;

@@ -18,6 +18,7 @@ const OPTIONS = {
   format: { type: 'string' },
   save: { type: 'boolean' },
   overview: { type: 'boolean' },
+  describe: { type: 'boolean' },
   file: { type: 'string' },
 };
 

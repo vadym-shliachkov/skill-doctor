@@ -7,8 +7,8 @@ import { scan } from './lib/scan.mjs';
 import { inventoryAll, inventoryUnit, knownSkills, makeResolver } from './lib/inventory.mjs';
 import { discoverUnits } from './lib/discover.mjs';
 import { scanCode } from './lib/codescan.mjs';
-import { validateFragment, validateOverview } from './lib/validate.mjs';
-import { buildContext, buildOverviewContext } from './lib/context.mjs';
+import { validateFragment, validateOverview, validateDescription } from './lib/validate.mjs';
+import { buildContext, buildOverviewContext, buildDescribeContext } from './lib/context.mjs';
 import { mergeModel, MODEL_VERSION } from './lib/merge.mjs';
 import { OVERVIEW_KINDS, countProblems } from './lib/problems.mjs';
 import { buildViews } from './lib/views.mjs';
@@ -37,6 +37,28 @@ function requireDetailed(root, run, u) {
   if (!detailed) throw new Error(`Unit ${u.id} has no valid detailed result to make an overview from`);
   return detailed;
 }
+
+// What the description is written from and checked against: each unit's valid detailed chart and overview.
+function describeInputs(root, run) {
+  const scanRes = loadScan(root, run);
+  const inventory = loadInventory(root, run);
+  const containers = new Map(scanRes.containers.map((c) => [c.id, c]));
+  const charts = new Map();
+  for (const u of scanRes.units) {
+    const detailed = detailedOf(root, run, u, inventory);
+    if (!detailed) continue;
+    const file = overviewFile(root, run, u.id);
+    const ov = OVERVIEW_KINDS.has(u.kind) && fs.existsSync(file) ? readJson(file) : null;
+    charts.set(u.id, { detailed, overview: ov && validateOverview(u.id, ov, detailed).ok ? ov : null });
+  }
+  const units = scanRes.units.map((u) => ({ ...u, description: containers.get(u.skillNode)?.description ?? null }));
+  const expected = units.filter((u) => OVERVIEW_KINDS.has(u.kind) && charts.has(u.id)).map((u) => u.id);
+  const readmes = [...new Set(['.', ...units.map((u) => u.pluginDir).filter(Boolean)].map((d) => toPosix(path.join(d, 'README.md'))))]
+    .filter((f) => fs.existsSync(path.join(root, f)));
+  return { scanRes, units, charts, expected, known: units.map((u) => u.id), rootName: containers.get(scanRes.rootId)?.label ?? path.basename(root), readmes };
+}
+
+const descriptionFile = (root, run) => path.join(runDir(root, run), 'description.json');
 
 function requireUnit(scanRes, unit) {
   if (!unit) throw new Error('--unit is required');
@@ -87,9 +109,14 @@ export const COMMANDS = {
   async context(v) {
     const root = absRoot(v.root);
     const run = resolveRun(root, v.run);
+    if (v.save) fs.mkdirSync(path.join(runDir(root, run), 'drafts'), { recursive: true });
+    if (v.describe) {
+      const d = describeInputs(root, run);
+      if (!d.expected.length) throw new Error('No skill, command or agent has a valid flowchart yet: nothing to describe');
+      return buildDescribeContext({ root, run, rootName: d.rootName, units: d.units, charts: d.charts, readmes: d.readmes, save: Boolean(v.save), siPath: SI_PATH });
+    }
     const scanRes = loadScan(root, run);
     const u = requireUnit(scanRes, v.unit);
-    if (v.save) fs.mkdirSync(path.join(runDir(root, run), 'drafts'), { recursive: true });
     if (v.overview) return buildOverviewContext({ root, run, unit: u, detailed: requireDetailed(root, run, u), save: Boolean(v.save), siPath: SI_PATH });
     const hints = u.kind === 'script' ? scanCode(root, u.file) : [];
     return buildContext({ root, run, unit: u, inventory: loadInventory(root, run).units[u.id], units: scanRes.units, hints, save: Boolean(v.save), siPath: SI_PATH });
@@ -98,7 +125,7 @@ export const COMMANDS = {
   async 'save-unit'(v, io = {}) {
     const root = absRoot(v.root);
     const run = resolveRun(root, v.run);
-    const u = requireUnit(loadScan(root, run), v.unit);
+    const u = v.describe ? { id: 'description' } : requireUnit(loadScan(root, run), v.unit);
     // --file reads the draft an analyst wrote; standard input is for a host that pipes the reply.
     if (v.file != null && !fs.existsSync(v.file)) return { ok: false, unit: u.id, errors: [{ path: '$', message: `No file at ${v.file}: write your JSON there first` }] };
     const text = io.stdin ?? (v.file != null ? readText(v.file) : await readStdin());
@@ -107,6 +134,12 @@ export const COMMANDS = {
       fragment = parseLooseJson(text);
     } catch {
       return { ok: false, unit: u.id, errors: [{ path: '$', message: 'No JSON object found in the input' }] };
+    }
+    if (v.describe) {
+      const res = validateDescription(fragment, describeInputs(root, run));
+      if (!res.ok) return { ok: false, unit: u.id, errors: res.errors };
+      writeJson(descriptionFile(root, run), fragment);
+      return { ok: true, unit: u.id, parts: fragment.parts.length };
     }
     if (v.overview) {
       const res = validateOverview(u.id, fragment, requireDetailed(root, run, u));
@@ -123,6 +156,12 @@ export const COMMANDS = {
   async validate(v) {
     const root = absRoot(v.root);
     const run = resolveRun(root, v.run);
+    if (v.describe) {
+      const file = descriptionFile(root, run);
+      if (!fs.existsSync(file)) return { ok: false, unit: 'description', errors: [{ path: '$', message: 'No saved description' }] };
+      const res = validateDescription(readJson(file), describeInputs(root, run));
+      return { ok: res.ok, unit: 'description', errors: res.errors };
+    }
     const u = requireUnit(loadScan(root, run), v.unit);
     if (v.overview) {
       const file = overviewFile(root, run, u.id);
@@ -152,7 +191,13 @@ export const COMMANDS = {
       const ov = readJson(file);
       if (validateOverview(u.id, ov, frag).ok) overviews.set(u.id, ov);
     }
-    const model = mergeModel(scanRes, inventory, fragments, { run, mode: v.mode ?? 'parallel', overviews });
+    // The description is checked against the units drawn now: one saved before a unit was redrawn may no longer fit.
+    let description = null;
+    if (fs.existsSync(descriptionFile(root, run))) {
+      const d = readJson(descriptionFile(root, run));
+      if (validateDescription(d, describeInputs(root, run)).ok) description = d;
+    }
+    const model = mergeModel(scanRes, inventory, fragments, { run, mode: v.mode ?? 'parallel', overviews, description });
     writeJson(path.join(runDir(root, run), 'model.json'), model);
     return {
       ok: true,
@@ -166,6 +211,7 @@ export const COMMANDS = {
       ],
       unresolved: model.nodes.filter((n) => n.unresolved).map((n) => ({ id: n.id, label: n.label })),
       overviews: overviews.size,
+      description: Boolean(description),
       noOverview: scanRes.units.filter((u) => OVERVIEW_KINDS.has(u.kind) && fragments.has(u.id) && !overviews.has(u.id)).map((u) => u.id),
       problems: countProblems(model.problems),
     };

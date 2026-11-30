@@ -113,7 +113,20 @@ function overviewNodes(unit, overview, local) {
   return { nodes, edges };
 }
 
-export function mergeModel(scanRes, inventory, fragments, { run, mode = 'parallel', overviews = new Map() } = {}) {
+// The description names units by unit id; the page links each part to the unit's own node.
+function describedModel(d, scanRes) {
+  const nodeOf = new Map(scanRes.units.map((u) => [u.id, u.skillNode]));
+  return {
+    purpose: d.purpose,
+    howItWorks: d.howItWorks,
+    parts: d.parts.filter((p) => nodeOf.has(p.unit)).map((p) => ({ node: nodeOf.get(p.unit), what: p.what })),
+    ...(d.needs?.length ? { needs: d.needs } : {}),
+    ...(d.produces?.length ? { produces: d.produces } : {}),
+    ...(d.terms?.length ? { terms: d.terms } : {}),
+  };
+}
+
+export function mergeModel(scanRes, inventory, fragments, { run, mode = 'parallel', overviews = new Map(), description = null } = {}) {
   const known = knownSkills(scanRes);
   const nodes = scanRes.containers.map((c) => ({ ...c }));
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -264,6 +277,7 @@ export function mergeModel(scanRes, inventory, fragments, { run, mode = 'paralle
     mode,
     nodes,
     edges,
+    ...(description ? { description: describedModel(description, scanRes) } : {}),
     problems: computeProblems({ scanRes, inventory, nodes, edges, gaps }),
     warnings: (scanRes.warnings ?? []).map((message) => ({ node: null, message })),
   };

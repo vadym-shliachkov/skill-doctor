@@ -248,3 +248,20 @@ function checkFlow(nodes, edges, push) {
     else if (!toEnd.has(n.id)) push(at(n), `${n.kind} "${n.id}" never reaches an end`);
   }
 }
+
+// The description of the whole folder: every unit in `expected` described once, and nothing that is not a unit.
+export function validateDescription(description, { expected = [], known = expected } = {}) {
+  const errors = validateSchema(loadSchema('description'), description);
+  if (errors.length) return { ok: false, errors };
+  const push = (p, message) => errors.push({ path: p, message });
+  const all = new Set(known);
+  const seen = new Set();
+  description.parts.forEach((p, i) => {
+    if (!all.has(p.unit)) push(`$.parts[${i}].unit`, `"${p.unit}" is not a unit of this run; use the ids listed under "Units to describe"`);
+    else if (seen.has(p.unit)) push(`$.parts[${i}].unit`, `"${p.unit}" is described twice; describe each unit once`);
+    seen.add(p.unit);
+  });
+  const missing = expected.filter((id) => !seen.has(id));
+  if (missing.length) push('$.parts', `describe every unit listed under "Units to describe"; missing: ${missing.join(', ')}`);
+  return { ok: !errors.length, errors };
+}

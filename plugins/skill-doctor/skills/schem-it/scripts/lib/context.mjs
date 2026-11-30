@@ -177,3 +177,79 @@ export function buildOverviewContext({ root, run, unit, detailed, save, siPath }
     ...returnPart,
   ].join('\n') + '\n';
 }
+
+// The describe analyst writes the plain-language description of the whole folder. It gets every unit's overview
+// steps (or, without an overview, its detailed steps) and the scripts they run, not the flowcharts themselves.
+export function buildDescribeContext({ root, run, rootName, units, charts, readmes = [], save, siPath }) {
+  const fill = (s) => s.replaceAll('{{ROOT_NAME}}', rootName).replaceAll('{{ROOT}}', root);
+  const KIND = { skill: 'skill', command: 'command', agent: 'agent', prompt: 'agent prompt', script: 'script' };
+  const described = units.filter((u) => u.kind !== 'script' && charts.has(u.id));
+  const scripts = units.filter((u) => u.kind === 'script' && charts.has(u.id));
+  const stepsOf = (u) => {
+    const { detailed, overview } = charts.get(u.id);
+    const chart = overview ?? detailed;
+    const steps = chart.nodes.filter((n) => !['start', 'end', 'storage'].includes(n.kind));
+    return [
+      `Steps (${overview ? 'overview' : 'detailed chart, no overview'}):`,
+      ...steps.map((n, i) => `${i + 1}. ${n.kind === 'io' ? (n.direction === 'in' ? 'Input: ' : 'Output: ') : n.kind === 'decision' ? 'Question: ' : ''}${cell(n.label)}${n.user ? ' (waits for the user)' : ''}${n.kind === 'subprocess' && !overview ? ` (calls ${n.calls} ${cell(n.target)})` : ''}: ${cell(n.role)}`),
+    ];
+  };
+  const unitSections = described.flatMap((u) => [
+    `### ${u.id}`,
+    '',
+    `- ${KIND[u.kind]} \`${u.name ?? u.id}\`, file \`${u.file}\``,
+    ...(u.description ? [`- Description: ${cell(u.description)}`] : []),
+    '',
+    ...stepsOf(u),
+    '',
+  ]);
+  const scriptRows = scripts.length
+    ? ['## Scripts the steps run', '', 'Black boxes for this description: say what each is for, not how it works.', '', '| unit | script | what it returns |', '|---|---|---|',
+      ...scripts.map((u) => {
+        const { detailed } = charts.get(u.id);
+        const out = detailed.nodes.find((n) => n.kind === 'io' && n.direction === 'out');
+        return `| ${u.id} | \`${u.script ?? u.file}\`${u.subcommand ? ` ${u.subcommand}` : ''} | ${out ? cell(`${out.label}: ${out.role}`) : ''} |`;
+      }), '']
+    : [];
+  const draft = toPosix(path.join(runDir(root, run), 'drafts', 'description.json'));
+  const saveCmd = `node ${shq(siPath)} save-unit --describe --root ${shq(root)} --run ${shq(run)} --file ${shq(draft)}`;
+  const returnPart = save
+    ? [
+      `Write your JSON with your file-writing tool (not the shell) to \`${draft}\`, then save it with this command:`,
+      '',
+      '```bash',
+      saveCmd,
+      '```',
+      '',
+      'It prints `"ok": true` when the description is valid. If it prints `"ok": false`, read `errors`, fix the file and save again; give up after three attempts.',
+      '',
+      'Then reply with exactly one line: `description: ok, <N> parts` or `description: failed: <reason>`.',
+    ]
+    : ['Reply with the JSON object only: no prose before or after it. The orchestrator validates and saves it.'];
+  return [
+    `# schem-it description task: ${rootName}`,
+    '',
+    fill(read('agents/describe.md')).trim(),
+    '',
+    '## What was analysed',
+    '',
+    `- Root: \`${root}\` (paths below are relative to it)`,
+    ...(readmes.length ? [`- README: ${readmes.map((r) => `\`${r}\``).join(', ')}`] : []),
+    '',
+    '## Units to describe',
+    '',
+    `Every one of these needs an entry in \`parts\`, with \`unit\` set to the id in its heading: ${described.map((u) => `\`${u.id}\``).join(', ')}.`,
+    '',
+    ...unitSections,
+    ...scriptRows,
+    '## Output schema',
+    '',
+    '```json',
+    read('references/description.schema.json').trim(),
+    '```',
+    '',
+    '## How to return your result',
+    '',
+    ...returnPart,
+  ].join('\n') + '\n';
+}
