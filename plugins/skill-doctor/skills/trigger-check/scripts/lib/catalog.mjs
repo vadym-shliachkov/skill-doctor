@@ -47,21 +47,45 @@ export function targetSkills(root) {
   return { level: d.level, skills: out, plugins: d.plugins.filter((p) => !p.project).map((p) => pluginName(p.dir)) };
 }
 
+const readJson = (f) => { try { return JSON.parse(readText(f)); } catch { return null; } };
+
+// Plugins switched on or off in the user's settings, then the project's, then the project's local ones; the last one wins.
+function enabledPlugins(configDir, cwd) {
+  const files = [path.join(configDir, 'settings.json'), path.join(cwd, '.claude', 'settings.json'), path.join(cwd, '.claude', 'settings.local.json')];
+  return Object.assign({}, ...files.map((f) => readJson(f)?.enabledPlugins ?? {}));
+}
+
+// A plugin's skills/ folder, plus the paths its manifest or marketplace entry declares: a skill folder, or a folder of them.
+function pluginSkillDirs(inst) {
+  const root = path.resolve(inst.installPath);
+  const out = new Set(skillDirs(path.join(root, 'skills')));
+  const declared = [readJson(path.join(root, '.claude-plugin', 'plugin.json'))?.skills, inst.entryDeclarations?.skills].flat();
+  for (const p of declared) {
+    if (typeof p !== 'string') continue;
+    const dir = path.resolve(root, p);
+    if (dir !== root && !dir.startsWith(root + path.sep)) continue;
+    if (isFile(path.join(dir, 'SKILL.md'))) out.add(dir);
+    else for (const d of skillDirs(dir)) out.add(d);
+  }
+  return [...out];
+}
+
 // What else the model would see next to the target: the user's own skills and installed plugins, on both hosts.
-export function installedSkills({ home = os.homedir(), cwd = process.cwd(), exclude = new Set(), excludePlugins = new Set() } = {}) {
+export function installedSkills({ home = os.homedir(), configDir = process.env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), cwd = process.cwd(), exclude = new Set(), excludePlugins = new Set() } = {}) {
   const out = [];
   const add = (dir, plugin, origin) => { if (!exclude.has(real(dir))) out.push(skillEntry(dir, { plugin, origin })); };
-  for (const d of skillDirs(path.join(home, '.claude', 'skills'))) add(d, null, 'user');
+  for (const d of skillDirs(path.join(configDir, 'skills'))) add(d, null, 'user');
   for (const d of skillDirs(path.join(cwd, '.claude', 'skills'))) add(d, null, 'project');
   for (const d of skillDirs(path.join(home, '.codex', 'skills'))) add(d, null, 'codex-user');
   try {
-    const reg = JSON.parse(readText(path.join(home, '.claude', 'plugins', 'installed_plugins.json')));
+    const reg = JSON.parse(readText(path.join(configDir, 'plugins', 'installed_plugins.json')));
+    const enabled = enabledPlugins(configDir, cwd);
     for (const [key, installs] of Object.entries(reg.plugins ?? {})) {
       const name = key.split('@')[0];
-      if (excludePlugins.has(name)) continue;
+      if (excludePlugins.has(name) || enabled[key] === false) continue;
       const inst = Array.isArray(installs) ? installs[0] : installs;
       if (!inst?.installPath) continue;
-      for (const d of skillDirs(path.join(inst.installPath, 'skills'))) add(d, name, 'plugin');
+      for (const d of pluginSkillDirs(inst)) add(d, name, 'plugin');
     }
   } catch { /* no registry */ }
   const seen = new Set();

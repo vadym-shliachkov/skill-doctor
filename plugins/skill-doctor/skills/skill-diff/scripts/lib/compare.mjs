@@ -1,4 +1,6 @@
 // Compares two schem-it analyses of the same skill or plugin: units, frontmatter, script-found facts and flowcharts.
+import { scriptRisks } from './access.mjs';
+
 const norm = (s) => String(s ?? '').toLowerCase().replace(/[`"'“”‘’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const STOP = new Set(['the', 'a', 'an', 'and', 'or', 'of', 'to', 'in', 'for', 'with', 'on', 'it', 'its', 'is', 'each', 'every', 'from', 'into', 'by', 'as', 'at']);
 const tokens = (s) => new Set(norm(s).split(' ').filter((t) => t && !STOP.has(t)));
@@ -130,7 +132,7 @@ export function flowChanges(ga, gb) {
     if (ea.has(k)) continue;
     // A link to or from a new step is part of adding that step.
     if (!back.has(e.from) || !back.has(e.to)) continue;
-    changes.push({ type: e.kind === 'flow' ? 'link-added' : `${e.kind}-added`, head: e.from, text: `New ${e.kind === 'flow' ? 'path' : e.kind} "${endLabel(byB, e.from)}" → "${endLabel(byB, e.to)}"${e.label ? ` (${e.label})` : ''}`, headSource: e.source });
+    changes.push({ type: e.kind === 'flow' ? 'link-added' : `${e.kind}-added`, head: e.from, to: e.to, text: `New ${e.kind === 'flow' ? 'path' : e.kind} "${endLabel(byB, e.from)}" → "${endLabel(byB, e.to)}"${e.label ? ` (${e.label})` : ''}`, headSource: e.source });
   }
   for (const [k, e] of ea) {
     if (eb.has(k)) continue;
@@ -142,7 +144,27 @@ export function flowChanges(ga, gb) {
 
 // ------------------------------------------------------------ risks
 
-const storagePaths = (g, kind) => new Set((g?.edges ?? []).filter((e) => e.kind === kind).map((e) => g.nodes.find((n) => n.id === (kind === 'writes' ? e.to : e.from))?.path).filter(Boolean));
+const writesOf = (g) => (g?.edges ?? []).filter((e) => e.kind === 'writes').map((e) => ({ edge: e, path: g.nodes.find((n) => n.id === e.to)?.path })).filter((w) => w.path);
+
+// A write is dismissed when the changes that introduced it were dropped as not real: those of the file's own block or of
+// the link to it, else the new step that writes it.
+function writeDropped(edge, flow) {
+  const gone = flow.dropped ?? [];
+  const about = (list) => {
+    const own = list.filter((c) => (c.head === edge.to && c.type.startsWith('step-')) || (c.type === 'writes-added' && c.head === edge.from && c.to === edge.to));
+    return own.length ? own : list.filter((c) => c.type === 'step-added' && c.head === edge.from);
+  };
+  const all = about([...flow.changes, ...gone]);
+  return all.length > 0 && all.every((c) => gone.includes(c));
+}
+
+// A new unit has no earlier version to compare with, so what it is allowed to do is reported outright.
+export function addedRisks({ unit, kind, frontmatter = {} }) {
+  const tools = listOf(frontmatter['allowed-tools']);
+  if (tools.length) return [{ level: 'high', unit, text: `New ${kind} that pre-approves ${tools.map((t) => `\`${t}\``).join(', ')} (\`allowed-tools\`)` }];
+  if (kind === 'agent' && !listOf(frontmatter.tools).length) return [{ level: 'high', unit, text: 'New agent with no `tools` list, so it gets every tool' }];
+  return [];
+}
 
 export function risks({ unit, fm, flow, ga, gb, facts }) {
   const out = [];
@@ -156,8 +178,9 @@ export function risks({ unit, fm, flow, ga, gb, facts }) {
   if (flow) {
     const byA = new Map(ga.nodes.map((n) => [n.id, n]));
     const byB = new Map(gb.nodes.map((n) => [n.id, n]));
+    const dismissed = new Set((flow.dropped ?? []).filter((c) => c.type.startsWith('step-') && c.base).map((c) => c.base));
     for (const n of ga.nodes) {
-      if (!n.user) continue;
+      if (!n.user || dismissed.has(n.id)) continue;
       const m = flow.pairs.get(n.id);
       if (!m || !byB.get(m)?.user) add('high', `A step that waits for the user is gone: "${n.label}"`, n.source);
     }
@@ -169,8 +192,8 @@ export function risks({ unit, fm, flow, ga, gb, facts }) {
       if (c.type === 'step-removed' && byA.get(c.base)?.kind === 'decision') add('medium', `A decision is gone: "${c.label}"`, c.baseSource);
       if (c.type === 'step-changed') for (const d of c.diffs) if (d.field === 'command' || d.field === 'target') add('medium', `"${c.label}" now ${d.field === 'command' ? 'runs' : 'calls'} \`${show(d.after)}\` instead of \`${show(d.before)}\``, c.headSource);
     }
-    const wa = storagePaths(ga, 'writes');
-    const wb = storagePaths(gb, 'writes');
+    const wa = new Set(writesOf(ga).map((w) => w.path));
+    const wb = new Set(writesOf(gb).filter((w) => !writeDropped(w.edge, flow)).map((w) => w.path));
     for (const p of wb) if (!wa.has(p)) add('medium', `Writes a new file: \`${p}\``);
   } else if (facts) {
     for (const f of facts.added) if (/^(script|agent|skill)/.test(f.label)) add('medium', `Now names ${f.label}`, f.source);
@@ -181,7 +204,8 @@ export function risks({ unit, fm, flow, ga, gb, facts }) {
 
 // ------------------------------------------------------------ whole run
 
-export function compareSides({ base, head, changedFiles, dropped = new Set() }) {
+// `access` holds what accessRisks (access.mjs) found in the changed JSON files.
+export function compareSides({ base, head, changedFiles, dropped = new Set(), access = [] }) {
   const ids = [...new Set([...base.scan.units.map((u) => u.id), ...head.scan.units.map((u) => u.id)])].sort();
   const units = [];
   let n = 0;
@@ -212,21 +236,26 @@ export function compareSides({ base, head, changedFiles, dropped = new Set() }) 
         entry.pairs = Object.fromEntries(flow.pairs);
         entry.problems = { before: count(ga.problems), after: count(gb.problems), added: newProblems(ga.problems, gb.problems) };
       }
-      const kept = flow ? { ...flow, changes: entry.flow } : null;
+      const kept = flow ? { ...flow, changes: entry.flow, dropped: flow.changes.filter((c) => dropped.has(c.id)) } : null;
       entry.risks = risks({ unit: id, fm: entry.frontmatter, flow: kept, ga, gb, facts: flow ? null : entry.facts });
-    } else if (status === 'added' && ib) entry.frontmatter = frontmatterChanges({}, ib.frontmatter);
+    } else if (status === 'added' && ib) {
+      entry.frontmatter = frontmatterChanges({}, ib.frontmatter);
+      entry.risks = addedRisks({ unit: id, kind: ub.kind, frontmatter: ib.frontmatter });
+    }
     units.push(entry);
   }
   const unowned = changedFiles.filter((f) => !units.some((u) => u.files.some((x) => x.file === f.file))).map(({ patch: _p, ...f }) => f);
+  const fileRisks = [...access, ...scriptRisks(units, unowned)];
   return {
     units,
     unowned,
+    fileRisks,
     counts: {
       changed: units.filter((u) => u.status === 'changed').length,
       added: units.filter((u) => u.status === 'added').length,
       removed: units.filter((u) => u.status === 'removed').length,
       same: units.filter((u) => u.status === 'same').length,
-      risks: units.reduce((s, u) => s + (u.risks?.length ?? 0), 0),
+      risks: units.reduce((s, u) => s + (u.risks?.length ?? 0), 0) + fileRisks.length,
     },
   };
 }

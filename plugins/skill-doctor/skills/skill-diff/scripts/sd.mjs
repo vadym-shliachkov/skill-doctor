@@ -12,6 +12,7 @@ const { parseArgs } = await import('node:util');
 const { fileURLToPath } = await import('node:url');
 const { gitTop, resolveRef, extractRef, copyDir, fileChanges, posix } = await import('./lib/materialize.mjs');
 const { compareSides } = await import('./lib/compare.mjs');
+const { accessRisks } = await import('./lib/access.mjs');
 const { renderDiff } = await import('./lib/report.mjs');
 const { scan } = await import('../../schem-it/scripts/lib/scan.mjs');
 const { inventoryAll } = await import('../../schem-it/scripts/lib/inventory.mjs');
@@ -152,15 +153,16 @@ const COMMANDS = {
     const quick = Boolean(v.quick);
     const base = loadSide(path.join(dir, 'base'), { quick });
     const head = loadSide(path.join(dir, 'head'), { quick });
-    const changes = fileChanges(path.join(dir, 'base'), path.join(dir, 'head'));
+    const sides = { baseDir: path.join(dir, 'base'), headDir: path.join(dir, 'head') };
+    const changes = fileChanges(sides.baseDir, sides.headDir);
     const dropped = new Set((v.drop ?? '').split(',').map((s) => s.trim()).filter(Boolean));
-    const result = compareSides({ base, head, changedFiles: changes, dropped });
+    const result = compareSides({ base, head, changedFiles: changes, dropped, access: accessRisks({ ...sides, changedFiles: changes }) });
     const analysed = Boolean(base.model && head.model);
     result.mode = quick || !analysed ? 'quick' : 'full';
     result.dropped = dropped.size;
     const notAnalysed = result.units.filter((u) => u.status === 'changed' && u.kind !== 'script' && !u.analysed).map((u) => u.id);
     const md = renderDiff(result, { base, head, labels: meta.labels });
-    writeJson(path.join(dir, 'diff.json'), { run, labels: meta.labels, mode: result.mode, counts: result.counts, units: result.units, unowned: result.unowned });
+    writeJson(path.join(dir, 'diff.json'), { run, labels: meta.labels, mode: result.mode, counts: result.counts, units: result.units, fileRisks: result.fileRisks, unowned: result.unowned });
     fs.writeFileSync(path.join(dir, 'diff.md'), md);
     return {
       ok: true,
@@ -170,7 +172,7 @@ const COMMANDS = {
       ...(result.mode === 'full' && notAnalysed.length ? { notAnalysed } : {}),
       ...(!quick && !analysed ? { note: 'No schem-it model on one or both sides: compared in quick mode.' } : {}),
       changes: result.units.flatMap((u) => (u.flow ?? []).map((c) => ({ id: c.id, unit: u.id, text: c.text, base: c.baseSource ?? null, head: c.headSource ?? null }))),
-      risks: result.units.flatMap((u) => u.risks ?? []).map((r) => `${r.level}: ${r.unit}: ${r.text}`),
+      risks: [...result.units.flatMap((u) => u.risks ?? []), ...result.fileRisks].map((r) => `${r.level}: ${r.unit}: ${r.text}`),
       files: [posix(path.join(dir, 'diff.md')), posix(path.join(dir, 'diff.json'))],
       textDiff: posix(path.join(dir, 'text.diff')),
     };

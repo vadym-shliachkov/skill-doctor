@@ -106,7 +106,7 @@ test('installed skills come from the user folders and the plugin registry, minus
   const other = path.join(home, 'cache', 'charts');
   write(other, 'skills/plot/SKILL.md', '---\nname: plot\ndescription: Plots.\n---\n');
   write(home, '.claude/plugins/installed_plugins.json', JSON.stringify({ version: 2, plugins: { 'docs@m': [{ installPath: inst }], 'charts@m': [{ installPath: other }] } }));
-  const ids = installedSkills({ home, cwd: tmpDir(), excludePlugins: new Set(['docs']) }).map((s) => s.id).sort();
+  const ids = installedSkills({ home, configDir: path.join(home, '.claude'), cwd: tmpDir(), excludePlugins: new Set(['docs']) }).map((s) => s.id).sort();
   assert.deepEqual(ids, ['charts:plot', 'mine']);
 });
 
@@ -142,4 +142,36 @@ test('the CLI runs collect, save-prompts, batches, check-answers and score end t
   const again = tc(['collect', '--root', root, '--reuse', c.json.run]);
   assert.equal(again.code, 0, again.stderr);
   assert.equal(again.json.reusedPrompts, 4);
+});
+
+test('installed skills follow CLAUDE_CONFIG_DIR, the paths a plugin declares, and which plugins are on', () => {
+  const home = tmpDir('home ~');
+  const config = tmpDir('config ~');
+  const project = tmpDir('project ~');
+  const skill = (dir, name) => write(dir, 'SKILL.md', `---\nname: ${name}\ndescription: ${name}.\n---\n`);
+  skill(path.join(home, '.claude/skills/wrong'), 'wrong');
+  skill(path.join(config, 'skills/right'), 'right');
+  const kit = path.join(config, 'cache/kit');
+  skill(path.join(kit, 'audit/skills/audit'), 'audit');
+  skill(path.join(kit, 'more/build'), 'build');
+  skill(path.join(config, 'cache/outside'), 'outside');
+  const off = path.join(config, 'cache/off');
+  skill(path.join(off, 'skills/off'), 'off');
+  const on = path.join(config, 'cache/on');
+  skill(path.join(on, 'skills/on'), 'on');
+  write(kit, '.claude-plugin/plugin.json', JSON.stringify({ name: 'kit', skills: './more/' }));
+  write(config, 'plugins/installed_plugins.json', JSON.stringify({ plugins: {
+    'kit@m': [{ installPath: kit, entryDeclarations: { skills: ['./audit/skills/audit', '../outside'] } }],
+    'off@m': [{ installPath: off }],
+    'on@m': [{ installPath: on }],
+  } }));
+  write(config, 'settings.json', JSON.stringify({ enabledPlugins: { 'off@m': false, 'on@m': false } }));
+  write(project, '.claude/settings.json', JSON.stringify({ enabledPlugins: { 'on@m': true } }));
+  const before = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = config;
+  try {
+    assert.deepEqual(installedSkills({ home, cwd: project }).map((s) => s.id).sort(), ['kit:audit', 'kit:build', 'on:on', 'right']);
+  } finally {
+    if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before;
+  }
 });

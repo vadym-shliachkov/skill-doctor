@@ -44,14 +44,15 @@ export function renderDiff(result, { base, head, labels }) {
   L.push(`# Skill diff: ${labels.base} → ${labels.head}`);
   L.push('');
   L.push(`Target: \`${labels.target}\`. ${counts.changed} unit(s) changed, ${counts.added} added, ${counts.removed} removed, ${counts.same} unchanged.${result.mode === 'quick' ? ' Quick mode: compared the files and what the script finds in them (scripts, references, skill and agent calls), not the flowcharts.' : ''}`);
-  const risks = result.units.flatMap((u) => u.risks ?? []);
+  const risks = [...result.units.flatMap((u) => u.risks ?? []), ...(result.fileRisks ?? [])];
+  const cameOrWent = result.units.filter((x) => x.status === 'added' || x.status === 'removed');
   L.push('');
   L.push('## Look at these first');
   L.push('');
-  if (!risks.length) L.push('Nothing that widens access, drops a check with the user or changes what runs or is called.');
+  if (!risks.length && !cameOrWent.length) L.push('Nothing that widens access, drops a check with the user or changes what runs or is called.');
   const order = { high: 0, medium: 1, low: 2 };
   for (const r of risks.sort((a, b) => order[a.level] - order[b.level])) L.push(`- **${r.level}** · \`${r.unit}\` · ${r.text}${ref(r.ref)}`);
-  for (const u of result.units.filter((x) => x.status === 'added' || x.status === 'removed')) L.push(`- **medium** · \`${u.id}\` · ${u.kind} ${u.status}`);
+  for (const u of cameOrWent) L.push(`- **medium** · \`${u.id}\` · ${u.kind} ${u.status}`);
   for (const u of result.units.filter((x) => x.status !== 'same')) {
     L.push('');
     L.push(`## \`${u.id}\` (${u.kind}, ${u.status})`);

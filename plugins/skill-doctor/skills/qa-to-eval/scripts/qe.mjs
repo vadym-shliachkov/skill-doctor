@@ -14,15 +14,16 @@ const { evalDirOf, validateCases, writeCase, posix } = await import('./lib/suite
 const OPTIONS = { qa: { type: 'string' }, plugin: { type: 'string' }, prompts: { type: 'string' }, file: { type: 'string' }, 'eval-dir': { type: 'string' } };
 const readText = (f) => fs.readFileSync(f, 'utf8').replace(/^﻿/, '');
 
-// The round of a --fix run that the cases come from: the last one with a report. Fixtures always live in round 1.
+// The folders of a run that hold cases, oldest first: the run itself, or the finished rounds of a --fix run. A later round
+// only re-tests what the fixes could have changed, so the cases of every round count. Fixtures always live in round 1.
 function qaLayout(qa) {
   const root = path.resolve(qa);
   if (!fs.existsSync(root)) throw new Error(`No skill-qa run at ${posix(root)}`);
   const rounds = fs.readdirSync(root).filter((d) => /^round-\d+$/.test(d)).sort((a, b) => Number(a.slice(6)) - Number(b.slice(6)));
   const withReport = rounds.filter((r) => fs.existsSync(path.join(root, r, 'report.md')));
-  const round = withReport.length ? path.join(root, withReport.at(-1)) : root;
+  const parts = rounds.length ? (withReport.length ? withReport : rounds).map((r) => ({ name: r, dir: path.join(root, r) })) : [{ name: null, dir: root }];
   const fixtures = rounds.length ? path.join(root, rounds[0], 'fixtures') : path.join(root, 'fixtures');
-  return { root, round, fixtures, rounds };
+  return { root, parts, fixtures, rounds };
 }
 
 function listTree(dir, max = 200) {
@@ -58,21 +59,31 @@ const COMMANDS = {
     const out = { ok: true };
     if (v.qa) {
       const q = qaLayout(v.qa);
-      const has = (f) => (fs.existsSync(path.join(q.round, f)) ? posix(path.join(q.round, f)) : null);
-      const runsDir = path.join(q.round, 'runs');
+      const all = (f) => q.parts.map((p) => path.join(p.dir, f)).filter((x) => fs.existsSync(x)).map(posix);
+      // Each case once, from the newest round that ran it; `earlier` lists where it ran before.
+      const runs = new Map();
+      for (const p of q.parts) {
+        const runsDir = path.join(p.dir, 'runs');
+        if (!fs.existsSync(runsDir)) continue;
+        for (const e of fs.readdirSync(runsDir, { withFileTypes: true })) {
+          if (!e.isDirectory()) continue;
+          const dir = path.join(runsDir, e.name);
+          const before = runs.get(e.name);
+          runs.set(e.name, { id: e.name, round: p.name, dir: posix(dir), files: listTree(dir, 30).map((f) => f.path), ...(before ? { earlier: [...(before.earlier ?? []), before.dir] } : {}) });
+        }
+      }
       out.qa = {
         root: posix(q.root),
-        round: posix(q.round),
         rounds: q.rounds.length || null,
-        plan: has('plan.md'),
-        report: has('report.md'),
-        context: has('context.md'),
-        inventory: has('inventory.md') ?? (q.rounds.length ? posix(path.join(q.root, q.rounds[0], 'inventory.md')) : null),
-        runs: fs.existsSync(runsDir) ? fs.readdirSync(runsDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => ({ id: e.name, files: listTree(path.join(runsDir, e.name), 30).map((f) => f.path) })) : [],
+        plans: all('plan.md'),
+        reports: all('report.md'),
+        context: all('context.md')[0] ?? null,
+        inventory: all('inventory.md')[0] ?? null,
+        runs: [...runs.values()],
         fixturesDir: posix(q.fixtures),
         fixtures: listTree(q.fixtures),
       };
-      if (!out.qa.plan) out.warnings = [...(out.warnings ?? []), 'No plan.md: the cases and their expected behaviour cannot be read from this run'];
+      if (!out.qa.plans.length) out.warnings = [...(out.warnings ?? []), 'No plan.md: the cases and their expected behaviour cannot be read from this run'];
     }
     if (v.prompts) {
       const f = path.resolve(v.prompts);

@@ -115,3 +115,27 @@ test('write copies fixtures, adds scaffold.sh, never overwrites, and prints the 
   assert.equal(noPlugin.code, 1);
   assert.match(noPlugin.stderr, /is not a Claude Code plugin/);
 });
+
+test('inspect reads every round of a --fix run, so a case that was not re-tested is kept', () => {
+  const qa = tmpDir('qa run ~');
+  const put = (rel, text = 'x') => { fs.mkdirSync(path.dirname(path.join(qa, rel)), { recursive: true }); fs.writeFileSync(path.join(qa, rel), text); };
+  for (const id of ['M1', 'E1', 'E2']) put(`round-1/runs/${id}/run-log.md`);
+  for (const id of ['M1', 'E2', 'E9']) put(`round-2/runs/${id}/run-log.md`);
+  for (const r of [1, 2]) for (const f of ['plan.md', 'report.md', 'context.md']) put(`round-${r}/${f}`);
+  put('round-1/inventory.md');
+  put('round-1/fixtures/a.txt');
+  put('round-3/runs/M1/run-log.md');
+  const r = qe(['inspect', '--qa', qa]);
+  assert.equal(r.code, 0, r.stderr);
+  const q = r.json.qa;
+  const rel = (p) => path.relative(qa, p).replace(/\\/g, '/');
+  assert.deepEqual(q.plans.map(rel), ['round-1/plan.md', 'round-2/plan.md']);
+  assert.deepEqual(q.reports.map(rel), ['round-1/report.md', 'round-2/report.md']);
+  assert.equal(rel(q.context), 'round-1/context.md');
+  assert.equal(rel(q.inventory), 'round-1/inventory.md');
+  assert.deepEqual(Object.fromEntries(q.runs.map((x) => [x.id, rel(x.dir)])), {
+    M1: 'round-2/runs/M1', E1: 'round-1/runs/E1', E2: 'round-2/runs/E2', E9: 'round-2/runs/E9',
+  }, 'the newest finished round wins; round 3 has no report');
+  assert.deepEqual(q.runs.find((x) => x.id === 'E2').earlier.map(rel), ['round-1/runs/E2']);
+  assert.deepEqual(q.fixtures.map((f) => f.path), ['a.txt']);
+});

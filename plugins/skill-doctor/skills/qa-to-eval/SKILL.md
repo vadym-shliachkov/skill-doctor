@@ -19,10 +19,10 @@ argument-hint: "<skill-qa run folder> [--plugin <dir>] [--prompts <trigger-check
 
 ## Run
 
-1. `QE inspect --qa "<QA>" --plugin "<PLUGIN>" [--prompts "<PROMPTS>"]`. Note `qa.plan`, `qa.report`, `qa.runs`, `qa.fixturesDir`, `plugin.evalDir`, `plugin.existingCases` and `plugin.skills`. If it fails, tell the user why and stop.
-2. Read `<SKILL_DIR>/references/eval-format.md`. Then read the QA run: `plan.md` (each case's id, exact prompt, inputs, expected behaviour and mode), `report.md` (verdicts and findings), `context.md` (the persona, for answers the skill may ask for) and, for each case you convert, its `runs/<id>/run-log.md` and outputs.
+1. `QE inspect --qa "<QA>" --plugin "<PLUGIN>" [--prompts "<PROMPTS>"]`. Note `qa.plans`, `qa.reports`, `qa.runs`, `qa.fixturesDir`, `plugin.evalDir`, `plugin.existingCases` and `plugin.skills`. If it fails, tell the user why and stop.
+2. Read `<SKILL_DIR>/references/eval-format.md`. Then read the QA run. After a `--fix` run, `qa.plans` and `qa.reports` hold one file per round, oldest first: read them all, because a later round lists only the cases it re-tested. A case's entry and verdict come from the newest round that has it. Read `plan.md` (each case's id, exact prompt, inputs, expected behaviour and mode), `report.md` (verdicts and findings), `context.md` (the persona, for answers the skill may ask for) and, for each case you convert, `run-log.md` and the outputs in its `dir` from `qa.runs` (`earlier` lists its folders in earlier rounds).
 3. **Choose the cases.** Convert:
-   - every main-purpose case (`M…`) and every edge case (`E…`) that ran **live** or as a **probe**, whatever its verdict: a case that failed is the regression test for its fix;
+   - every main-purpose case (`M…`) and every edge case (`E…`) that ran **live** or as a **probe**, in any round and whatever its verdict: a case that failed is the regression test for its fix;
    - each Critical or Major finding that no case above already covers, as a case that would catch it again;
    - with PROMPTS, the trigger requests: `should` ones for the skills under test, and every `near-miss` or `boundary` one that expects no skill or another skill, as should-not-fire cases.
    Skip walkthrough-only cases (they need real side effects, credentials or live services) and cases that only make sense with a person answering mid-run. List what you skipped and why. If there are already cases in `existingCases`, do not repeat what they cover.
